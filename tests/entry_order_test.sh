@@ -12,7 +12,7 @@ set -euo pipefail
 # First 3... Bc5, then 3... Nf6: Bc5 is the main line.
 new_study first.pgn
 play f8 c5; expect_at "3... Bc5"
-expect_ignored key s
+expect_nothing_to_swap "3... Bc5"
 key Left;   expect_at "3. Bc4"
 play g8 f6; expect_at "3... Nf6"
 expect_marks "g8>f6"
@@ -57,7 +57,7 @@ expect_moves "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 (3... Nf6) *"
 # First 3... Nf6, then 3... Bc5: Nf6 is the main line and stays it.
 new_study second.pgn
 play g8 f6; expect_at "3... Nf6"
-expect_ignored key s
+expect_nothing_to_swap "3... Nf6"
 expect_moves "1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 *"
 key Left;   expect_at "3. Bc4"
 play f8 c5; expect_at "3... Bc5"
@@ -155,5 +155,24 @@ expect_main_line tried "1... e5"
 key s;      expect_at "1... c5"
 expect_main_line tried "1... e5"
 stop_app
+
+# With only one reply saved, pressing the key says there is nothing to swap and
+# changes nothing: not the place, not the list, not a byte of the file.
+new_study single.pgn
+play f8 c5; expect_at "3... Bc5"
+stop_app
+expect_moves "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 *"
+cp "$study" "$work/single-before.pgn"
+start_app single.pgn
+expect_at "3... Bc5"
+expect_feedback "-"
+expect_nothing_to_swap "3... Bc5"
+expect_marks "f8>c5"
+expect_list "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5"
+expect_list_mark "Bc5"
+shot order-04-nothing-to-swap
+cmp "$study" "$work/single-before.pgn" || fail "pressing S with one reply changed the file"
+stop_app
+cmp "$study" "$work/single-before.pgn" || fail "pressing S with one reply changed the file"
 
 finish "entry-order test"

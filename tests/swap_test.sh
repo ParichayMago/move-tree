@@ -10,13 +10,16 @@ set -euo pipefail
 start_app
 expect_at "3. Bc4"
 
-# With no fork behind there is only the one move to stand on, and the key does
-# nothing at all: not at the fork itself, at the start, or on the way to it.
-expect_ignored key s
+# With no fork behind there is no other reply to go to. The key says so and
+# stays put: at the fork itself, at the start, and on the way to the fork.
+at_fork="S swaps the reply you are in. Step into one of these first."
+expect_nothing_to_swap "3. Bc4" "$at_fork"
+expect_marks "f1>c4"
 key Home;   expect_at "Start"
-expect_ignored key s
+expect_feedback "-"
+expect_nothing_to_swap "Start"
 key Right;  expect_at "1. e4"
-expect_ignored key s
+expect_nothing_to_swap "1. e4"
 expect_marks "e2>e4"
 expect_list_mark "1. e4"
 
@@ -43,7 +46,7 @@ key Left;   expect_at "3. Bc4"
 after key Down
 expect_at "3. Bc4"
 expect_marks "f1>c4"
-expect_ignored key s
+expect_nothing_to_swap "3. Bc4" "$at_fork"
 key Right;  expect_at "3... Nf6"
 key Left;   expect_at "3. Bc4"
 after key Up
@@ -163,7 +166,7 @@ key Delete
 confirm_delete
 expect_at "3. Bc4"
 expect_moves "1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 *"
-expect_ignored key s
+expect_nothing_to_swap "3. Bc4"
 play f8 c5; expect_at "3... Bc5"
 play c2 c3; expect_at "4. c3"
 key s;      expect_at "3... Nf6"
@@ -188,7 +191,7 @@ expect_at "2... Nc6"
 expect_moves "1. e4 e5 2. Nf3 Nc6 *"
 play f1 c4; expect_at "3. Bc4"
 play f8 c5; expect_at "3... Bc5"
-expect_ignored key s
+expect_nothing_to_swap "3... Bc5"
 stop_app
 expect_moves "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 *"
 ! grep -q StudySwap "$study" || fail "a place that was deleted is still in the file"

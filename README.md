@@ -45,7 +45,12 @@ the next `S` brings you back to it. The place is given up once you stand on a
 different reply some other way, or when the move is deleted. A fork further down,
 inside a reply, is part of that reply: `S` does not swap its moves, `↑` `↓` do. Where
 more than two replies were tried, `S` goes to the one you were in last and `↑` `↓` step
-through them all. With no fork behind you there is nothing to swap and it does nothing.
+through them all.
+
+Each press says at the bottom of the panel where it took you: the move by name, or
+that the other reply has no such move and you are on the reply itself, with the move
+`S` will take you back to. With no other reply on the way to where you stand it says
+there is nothing to swap, and changes nothing.
 
 Two colours point things out and are never shared:
 

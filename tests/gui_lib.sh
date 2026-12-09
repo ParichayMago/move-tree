@@ -65,7 +65,7 @@ new_study() {
     play b8 c6; expect_at "2... Nc6"
     play f1 c4; expect_at "3. Bc4"
     # One line and nothing to swap yet.
-    expect_ignored key s
+    expect_nothing_to_swap "3. Bc4"
 }
 
 stop_app() {
@@ -115,6 +115,19 @@ expect_list_mark() {
 # moves that are written the same: "...|(3... Nf6 [4. d3])|4. c3|(4. d3)".
 expect_list_marked() {
     expect_reported list-marked "$1"
+}
+
+# The line at the bottom of the panel, or "-" when it is empty.
+expect_feedback() {
+    expect_reported feedback "$1"
+}
+
+# Presses S where there is no other reply to go to: the window says so and stays
+# on the move given.
+expect_nothing_to_swap() {
+    after key s
+    expect_at "$1"
+    expect_feedback "${2:-Nothing to swap: no other reply has been tried on the way here.}"
 }
 
 # Every move from the start to the one on the board: "e4 e5 Nf3", or "-" at the start.

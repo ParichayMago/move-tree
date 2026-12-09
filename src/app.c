@@ -236,35 +236,81 @@ static void switch_choice(App *app, int step)
     }
 }
 
+/* The first move on the way down from `from` to `node` that `to` has no counterpart of. */
+static const Node *first_missing_under(const Node *node, const Node *from, Node *to)
+{
+    const Node *missing = NULL;
+
+    for (const Node *n = node; n != from; n = n->parent)
+        if (!node_same_moves_from(n, from, to))
+            missing = n;
+    return missing;
+}
+
 /*
  * Changes places with another reply at the first fork behind, from that reply or
  * from anywhere in its lines: to the same moves in the other reply where it has
  * them, and to the reply itself where it does not. The move it was pressed on is
  * kept, and the next press returns there from wherever the board has got to in
  * the other reply. The other reply is the one last stood in, or the next in the
- * list before there has been one.
+ * list before there has been one. Each press says where it went, or why not.
  */
 static void swap_reply(App *app)
 {
     Study *study = app->study;
     Node *from = app->cur, *here = node_first_reply(from), *fork, *other, *target;
     Node *back = study->swap_back, *back_reply = back ? node_first_reply(back) : NULL;
+    char to[32], reply[32];
 
-    if (!here)
+    if (!here) {
+        set_message(app, g_strdup(from->n_children > 1
+                                      ? "S swaps the reply you are in. Step into one of these first."
+                                      : "Nothing to swap: no other reply has been tried on the "
+                                        "way here."));
+        refresh(app);
         return;
+    }
     fork = here->parent;
     forget_swap(app);
     if (back_reply && back_reply != here && back_reply->parent == fork) {
-        go_to(app, back);
+        node_label(back, to, sizeof to);
+        node_label(back_reply, reply, sizeof reply);
+        set_message(app, back == back_reply ? g_strdup_printf("Back on %s.", to)
+                                            : g_strdup_printf("Back on %s under %s.", to, reply));
+        visit(app, back);
+        refresh(app);
         return;
     }
+
     other = g_hash_table_lookup(app->reply_before, fork);
     if (!other || other == here || other->parent != fork)
         other = fork->children[(node_child_index(here) + 1) % fork->n_children];
     target = node_same_moves_from(from, here, other);
-    go_to(app, target ? target : other);
+    node_label(other, reply, sizeof reply);
+    if (target == other) {
+        set_message(app, g_strdup_printf("Swapped to %s.", reply));
+    } else if (target) {
+        node_label(target, to, sizeof to);
+        set_message(app, g_strdup_printf("Swapped to %s under %s.", to, reply));
+    } else {
+        const Node *missing = first_missing_under(from, here, other);
+        char lacks[32], after[48] = "";
+
+        node_label(missing, lacks, sizeof lacks);
+        if (missing->parent != here) {
+            node_label(missing->parent, to, sizeof to);
+            g_snprintf(after, sizeof after, " after %s", to);
+        }
+        node_label(from, to, sizeof to);
+        set_message(app, g_strdup_printf("%s has no %s%s, so you are on %s itself. "
+                                         "Press S to go back to %s.",
+                                         reply, lacks, after, reply, to));
+        target = other;
+    }
+    visit(app, target);
     study->swap_back = from;
     study->swap_into = other;
+    refresh(app);
 }
 
 static char *list_of_labels(Node **nodes, int count)
@@ -1286,6 +1332,9 @@ static void refresh(App *app)
             g_string_prepend(path, n->san);
         }
         printf("path %s\n", path->len ? path->str : "-");
+        text = g_strdup(gtk_label_get_text(GTK_LABEL(app->feedback)));
+        printf("feedback %s\n", *text ? g_strdelimit(text, "\n", ' ') : "-");
+        g_free(text);
         g_string_free(path, TRUE);
         printf("at %s\n", label);
         fflush(stdout);

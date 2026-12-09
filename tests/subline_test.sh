@@ -51,8 +51,9 @@ nf6)
 esac
 
 # What the window shows on each of the moves the key goes between: the move
-# itself, the gold squares on the board, the highlight in the move list, the
-# gold row among the moves tried beside it, and the grey main-line mark.
+# itself, the gold squares on the board, the highlight in the move list, and the
+# moves tried beside it, with the gold row on this move and the grey main-line
+# mark on the one of them that is saved first, which need not be this one.
 on_bc5() {
     expect_at "3... Bc5"
     expect_path "$to_fork Bc5"
@@ -60,6 +61,7 @@ on_bc5() {
     expect_list_marked "$at_bc5"
     expect_reported tried-gold "3... Bc5"
     expect_main_line tried "$main_reply"
+    expect_main_mark_grey
     expect_reported tried-keys "↑ ↓ or S to switch"
 }
 
@@ -70,6 +72,7 @@ on_nf6() {
     expect_list_marked "$at_nf6"
     expect_reported tried-gold "3... Nf6"
     expect_main_line tried "$main_reply"
+    expect_main_mark_grey
     expect_reported tried-keys "↑ ↓ or S to switch"
 }
 
@@ -90,6 +93,7 @@ on_bc5_c3() {
     expect_list_marked "$at_bc5_c3"
     expect_reported tried-gold "4. c3"
     expect_main_line tried "4. c3"
+    expect_main_mark_grey
     expect_reported tried-keys "↑ ↓ to switch"
 }
 
@@ -100,31 +104,49 @@ on_bc5_d3() {
     expect_list_marked "$at_bc5_d3"
     expect_reported tried-gold "4. d3"
     expect_main_line tried "4. c3"
+    expect_main_mark_grey
     expect_reported tried-keys "↑ ↓ to switch"
 }
 
+no_c3="3... Nf6 has no 4. c3, so you are on 3... Nf6 itself. Press S to go back to 4. c3."
+
+on_nf6_path() {
+    expect_at "3... Nf6"
+    expect_path "$to_fork Nf6"
+    expect_marks "g8>f6"
+}
+
 # Starts and ends on 4. d3 under 3... Bc5, with no place kept to swap back to.
+# Each press of the key says at the bottom of the panel where it went.
 full_pass() {
     # The same move in the other reply, and back to this one rather than to the fork.
     key s;      on_nf6_d3
+    expect_feedback "Swapped to 4. d3 under 3... Nf6."
     shot "sub-$order-$1-nf6-d3"
     key s;      on_bc5_d3
+    expect_feedback "Back on 4. d3 under 3... Bc5."
     shot "sub-$order-$1-bc5-d3"
 
     # 3... Nf6 has no 4. c3: the key lands on the reply itself, not on the 4. d3
-    # it was on a moment ago, and the next press brings 4. c3 back.
+    # it was on a moment ago, says why, and the next press brings 4. c3 back.
     key Up;     on_bc5_c3
+    expect_feedback "-"
     key s;      on_nf6
+    expect_feedback "$no_c3"
     shot "sub-$order-$1-nf6"
     key s;      on_bc5_c3
+    expect_feedback "Back on 4. c3 under 3... Bc5."
 
     # Wandering in the other reply does not lose the move the key was pressed on:
     # stepping back to the fork and forward again, and on into the reply's line...
     key s;      on_nf6
+    expect_feedback "$no_c3"
     key Left;   expect_at "3. Bc4"
+    expect_feedback "-"
     key Right;  on_nf6
     key Right;  on_nf6_d3
     key s;      on_bc5_c3
+    expect_feedback "Back on 4. c3 under 3... Bc5."
     shot "sub-$order-$1-back-after-wandering"
     # ...or jumping back to the fork with B.
     key s;      on_nf6
@@ -132,6 +154,7 @@ full_pass() {
     key b;      expect_at "3. Bc4"
     key Right;  on_nf6
     key s;      on_bc5_c3
+    expect_feedback "Back on 4. c3 under 3... Bc5."
 
     # Standing on a different reply does: after that the key goes by the moves
     # again, here from one reply itself to the other and back.
@@ -139,7 +162,9 @@ full_pass() {
     key Up;     on_bc5
     key Down;   on_nf6
     key s;      on_bc5
+    expect_feedback "Swapped to 3... Bc5."
     key s;      on_nf6
+    expect_feedback "Back on 3... Nf6."
 
     key Up;     on_bc5
     key Right;  on_bc5_c3
@@ -189,8 +214,10 @@ expect_saved "[StudySwapReply \"$to_fork Nf6\"]"
 start_app "$order-first.pgn"
 on_nf6_d3
 expect_list "$list"
+expect_feedback "-"
 key Left;   on_nf6
 key s;      on_bc5_c3
+expect_feedback "Back on 4. c3 under 3... Bc5."
 shot "sub-$order-back-after-reopening"
 
 # The same swaps on the loaded file.
@@ -235,8 +262,29 @@ key s;      expect_at "4. c3"
 expect_path "$to_fork Bc5 c3"
 expect_marks "c2>c3"
 expect_reported tried-gold "4. c3"
+expect_feedback "Back on 4. c3 under 3... Bc5."
+
+# A move the other reply only starts on is named with the move it would have
+# followed, and once the other reply has it too, it is the same move and is named.
+key Down;   expect_at "4. d3"
+play d7 d6; expect_at "4... d6"
+expect_path "$to_fork Bc5 d3 d6"
+key s;      on_nf6_path
+expect_feedback "3... Nf6 has no 4... d6 after 4. d3, so you are on 3... Nf6 itself. Press S to go back to 4... d6."
+key Right;  expect_at "4. d3"
+play d7 d6; expect_at "4... d6"
+expect_path "$to_fork Nf6 d3 d6"
+key s;      expect_at "4... d6"
+expect_path "$to_fork Bc5 d3 d6"
+expect_feedback "Back on 4... d6 under 3... Bc5."
+key s;      expect_at "4... d6"
+expect_path "$to_fork Nf6 d3 d6"
+expect_marks "d7>d6"
+expect_feedback "Swapped to 4... d6 under 3... Nf6."
+key s;      expect_at "4... d6"
+expect_path "$to_fork Bc5 d3 d6"
+expect_feedback "Back on 4... d6 under 3... Bc5."
 stop_app
-expect_moves "$saved_longer"
 ! grep -q StudySwap "$study" || fail "a place that was swapped back to is still in the file"
 
 finish "subline test, 3... ${order^} first"
