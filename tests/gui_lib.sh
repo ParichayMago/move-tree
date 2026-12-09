@@ -52,6 +52,22 @@ start_app() {
     xdotool windowfocus --sync "$window"
 }
 
+# Opens a study that does not exist yet and plays in the moves up to 3. Bc4.
+new_study() {
+    study="$run/$1"
+    [ ! -e "$study" ] || fail "$1 should not exist yet"
+    start_app "$1"
+    expect_at "Start"
+    expect_list "No moves yet."
+    play e2 e4; expect_at "1. e4"
+    play e7 e5; expect_at "1... e5"
+    play g1 f3; expect_at "2. Nf3"
+    play b8 c6; expect_at "2... Nc6"
+    play f1 c4; expect_at "3. Bc4"
+    # One line and nothing to swap yet.
+    expect_ignored key s
+}
+
 stop_app() {
     kill -TERM "$app_pid"
     for _ in $(seq 50); do
@@ -93,6 +109,17 @@ expect_list() {
 # The move highlighted in the move list, or "-" when none is.
 expect_list_mark() {
     expect_reported list-mark "$1"
+}
+
+# The move list with the highlighted move in brackets, which tells apart two
+# moves that are written the same: "...|(3... Nf6 [4. d3])|4. c3|(4. d3)".
+expect_list_marked() {
+    expect_reported list-marked "$1"
+}
+
+# Every move from the start to the one on the board: "e4 e5 Nf3", or "-" at the start.
+expect_path() {
+    expect_reported path "$1"
 }
 
 # Whether the "Back to fork" button can be pressed: "on", or "off" when greyed.

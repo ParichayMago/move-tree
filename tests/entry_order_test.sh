@@ -9,22 +9,6 @@ set -euo pipefail
 # shellcheck source=tests/gui_lib.sh
 . "$(dirname "$0")/gui_lib.sh"
 
-# Opens a study that does not exist yet and plays in the moves up to 3. Bc4.
-new_study() {
-    study="$run/$1"
-    [ ! -e "$study" ] || fail "$1 should not exist yet"
-    start_app "$1"
-    expect_at "Start"
-    expect_list "No moves yet."
-    play e2 e4; expect_at "1. e4"
-    play e7 e5; expect_at "1... e5"
-    play g1 f3; expect_at "2. Nf3"
-    play b8 c6; expect_at "2... Nc6"
-    play f1 c4; expect_at "3. Bc4"
-    # One line and nothing to swap yet.
-    expect_ignored key s
-}
-
 # First 3... Bc5, then 3... Nf6: Bc5 is the main line.
 new_study first.pgn
 play f8 c5; expect_at "3... Bc5"

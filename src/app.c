@@ -34,17 +34,17 @@ typedef struct {
 typedef struct {
     Study *study;
     Node *cur;
-    Node *opened_at;
+    Node *opened_at, *opened_swap_back, *opened_swap_into; /* as the file has them */
     char *path;
     bool unsaved; /* the tree has changes that are not in the file yet */
     bool terminating;
-    /* For the swap key, by fork: the last place stood behind it, and before that reply. */
-    GHashTable *stood, *stood_before;
+    /* For the swap key, by fork: the reply last stood in, and the one before it. */
+    GHashTable *reply_in, *reply_before;
     char *message;
     char *save_error;
 
     GtkWidget *window, *board, *title, *title_mark, *status, *feedback;
-    GtkWidget *choices, *tried_section, *tried_box, *next_keys, *next_box, *next_hint;
+    GtkWidget *choices, *tried_section, *tried_keys, *tried_box, *next_keys, *next_box, *next_hint;
     GtkWidget *shown_choice; /* row to keep in view when the choices scroll */
     guint reveal_source;
     GtkWidget *moves_view;
@@ -86,6 +86,8 @@ static void save(App *app)
     if (study_save(app->study, app->cur, app->path, &error)) {
         app->unsaved = false;
         app->opened_at = app->cur;
+        app->opened_swap_back = app->study->swap_back;
+        app->opened_swap_into = app->study->swap_into;
     } else {
         app->save_error = g_strdup_printf(
             "Couldn't save to %s (%s). Your moves are only in this window for now.",
@@ -111,37 +113,46 @@ static bool is_within(const Node *node, const Node *line)
 }
 
 /*
- * Records, for every fork behind a move, that the board stood here in one of its
- * replies, and keeps the place it last stood in a different reply: that is where
- * the swap key goes. A fork's own replies reach down to the next fork, which stands
- * in for the moves beyond it.
+ * Records which reply at the first fork the board now stands in, and keeps the
+ * different one it stood in before: that is the reply the swap key goes to.
  */
-static void note_place(App *app, Node *node)
+static void note_reply(App *app, Node *node)
 {
-    Node *place = node;
+    Node *reply = node_first_reply(node), *last;
 
-    for (Node *reply = node; reply->parent; reply = reply->parent) {
-        Node *fork = reply->parent, *last;
-
-        if (fork->n_children < 2)
-            continue;
-        last = g_hash_table_lookup(app->stood, fork);
-        if (last && !is_within(last, reply))
-            g_hash_table_insert(app->stood_before, fork, last);
-        g_hash_table_insert(app->stood, fork, place);
-        place = fork;
-    }
+    if (!reply)
+        return;
+    last = g_hash_table_lookup(app->reply_in, reply->parent);
+    if (last && last != reply)
+        g_hash_table_insert(app->reply_before, reply->parent, last);
+    g_hash_table_insert(app->reply_in, reply->parent, reply);
 }
 
-static gboolean place_is_within(gpointer fork, gpointer place, gpointer line)
+static gboolean reply_is_within(gpointer fork, gpointer reply, gpointer line)
 {
-    return is_within(fork, line) || is_within(place, line);
+    return is_within(fork, line) || is_within(reply, line);
 }
 
-static void forget_places_within(App *app, Node *line)
+static void forget_swap(App *app)
 {
-    g_hash_table_foreach_remove(app->stood, place_is_within, line);
-    g_hash_table_foreach_remove(app->stood_before, place_is_within, line);
+    app->study->swap_back = app->study->swap_into = NULL;
+}
+
+static void forget_replies_within(App *app, Node *line)
+{
+    Study *study = app->study;
+
+    g_hash_table_foreach_remove(app->reply_in, reply_is_within, line);
+    g_hash_table_foreach_remove(app->reply_before, reply_is_within, line);
+    if (study->swap_back && (is_within(study->swap_back, line) || is_within(study->swap_into, line)))
+        forget_swap(app);
+}
+
+/* Whether the place the study would reopen at differs from the one in the file. */
+static bool place_changed(const App *app)
+{
+    return app->cur != app->opened_at || app->study->swap_back != app->opened_swap_back ||
+           app->study->swap_into != app->opened_swap_into;
 }
 
 /* Goes to a move and remembers the way, so stepping forward later retraces it. */
@@ -150,7 +161,10 @@ static void visit(App *app, Node *node)
     for (Node *n = node; n->parent; n = n->parent)
         n->parent->next = node_child_index(n);
     app->cur = node;
-    note_place(app, node);
+    note_reply(app, node);
+    /* The place to swap back to lasts until the board stands in some other reply. */
+    if (node_first_reply(node) && node_first_reply(node) != app->study->swap_into)
+        forget_swap(app);
     clear_selection(app);
 }
 
@@ -223,28 +237,34 @@ static void switch_choice(App *app, int step)
 }
 
 /*
- * Changes places with another reply at the nearest fork behind, from anywhere down
- * a reply's line: back to the move last stood on in a different reply, so that a
- * second press returns to where the first was made. Before any other reply has
- * been stood in, the next one in the list is entered at its first move.
+ * Changes places with another reply at the first fork behind, from that reply or
+ * from anywhere in its lines: to the same moves in the other reply where it has
+ * them, and to the reply itself where it does not. The move it was pressed on is
+ * kept, and the next press returns there from wherever the board has got to in
+ * the other reply. The other reply is the one last stood in, or the next in the
+ * list before there has been one.
  */
 static void swap_reply(App *app)
 {
-    Node *here = node_reply_at_fork(app->cur), *fork, *target, *reply;
+    Study *study = app->study;
+    Node *from = app->cur, *here = node_first_reply(from), *fork, *other, *target;
+    Node *back = study->swap_back, *back_reply = back ? node_first_reply(back) : NULL;
 
     if (!here)
         return;
     fork = here->parent;
-    target = g_hash_table_lookup(app->stood_before, fork);
-    reply = target ? node_reply_at_fork(target) : NULL;
-    /* A fork added above the place since then is as far as this fork's replies now reach. */
-    while (reply && reply->parent != fork) {
-        target = reply->parent;
-        reply = node_reply_at_fork(target);
+    forget_swap(app);
+    if (back_reply && back_reply != here && back_reply->parent == fork) {
+        go_to(app, back);
+        return;
     }
-    if (!reply || reply == here)
-        target = fork->children[(node_child_index(here) + 1) % fork->n_children];
-    go_to(app, target);
+    other = g_hash_table_lookup(app->reply_before, fork);
+    if (!other || other == here || other->parent != fork)
+        other = fork->children[(node_child_index(here) + 1) % fork->n_children];
+    target = node_same_moves_from(from, here, other);
+    go_to(app, target ? target : other);
+    study->swap_back = from;
+    study->swap_into = other;
 }
 
 static char *list_of_labels(Node **nodes, int count)
@@ -339,10 +359,10 @@ static void delete_current(App *app)
             return;
     }
 
-    forget_places_within(app, node);
+    forget_replies_within(app, node);
     node_delete(node);
     app->cur = parent;
-    note_place(app, parent);
+    note_reply(app, parent);
     clear_selection(app);
     app->list_stale = true;
     if (after == 0)
@@ -1086,6 +1106,10 @@ static void rebuild_choices(App *app)
         }
         gtk_widget_show_all(app->tried_box);
     }
+    /* The swap key works on the first fork's replies; a fork inside a reply has the arrows. */
+    gtk_label_set_text(GTK_LABEL(app->tried_keys), node_first_reply(cur) == cur
+                                                       ? "\u2191 \u2193 or S to switch"
+                                                       : "\u2191 \u2193 to switch");
     gtk_widget_set_visible(app->tried_section, tried);
 
     empty_box(app->next_box);
@@ -1124,21 +1148,27 @@ static void rebuild_choices(App *app)
                            "nothing is replaced.");
 }
 
-/* Prints the moves in one list of choices that carry the main-line mark, or "-". */
-static void trace_main_line(const char *list, GtkWidget *box, bool shown)
+/*
+ * Prints the moves in one list of choices that carry the main-line mark, and
+ * those that are gold as the move on the board, or "-".
+ */
+static void trace_choices(const char *list, GtkWidget *box, bool shown)
 {
     GList *rows = gtk_container_get_children(GTK_CONTAINER(box));
-    GString *marked = g_string_new(NULL);
+    GString *marked = g_string_new(NULL), *gold = g_string_new(NULL);
 
     for (GList *item = rows; item && shown; item = item->next) {
         char label[32];
-        if (!g_object_get_data(item->data, "main-mark"))
-            continue;
         node_label(g_object_get_data(item->data, "node"), label, sizeof label);
-        g_string_append_printf(marked, "%s%s", marked->len ? ", " : "", label);
+        if (g_object_get_data(item->data, "main-mark"))
+            g_string_append_printf(marked, "%s%s", marked->len ? ", " : "", label);
+        if (gtk_style_context_has_class(gtk_widget_get_style_context(item->data), "current"))
+            g_string_append_printf(gold, "%s%s", gold->len ? ", " : "", label);
     }
     printf("%s-main-line %s\n", list, marked->len ? marked->str : "-");
+    printf("%s-gold %s\n", list, gold->len ? gold->str : "-");
     g_string_free(marked, TRUE);
+    g_string_free(gold, TRUE);
     g_list_free(rows);
 }
 
@@ -1156,17 +1186,31 @@ static void trace_panel(App *app)
     g_free(text);
 
     if (gtk_text_iter_starts_tag(&start, tag) || gtk_text_iter_forward_to_tag_toggle(&start, tag)) {
+        GtkTextIter first, last;
+        char *before, *after;
+
         end = start;
         gtk_text_iter_forward_to_tag_toggle(&end, tag);
         text = gtk_text_buffer_get_text(buffer, &start, &end, FALSE);
         printf("list-mark %s\n", text);
+        /* The same with its surroundings, to tell apart moves that are written alike. */
+        gtk_text_buffer_get_bounds(buffer, &first, &last);
+        before = gtk_text_buffer_get_text(buffer, &first, &start, FALSE);
+        after = gtk_text_buffer_get_text(buffer, &end, &last, FALSE);
+        printf("list-marked %s[%s]%s\n", g_strdelimit(before, "\n", '|'), text,
+               g_strdelimit(after, "\n", '|'));
+        g_free(before);
+        g_free(after);
         g_free(text);
     } else {
-        printf("list-mark -\n");
+        printf("list-mark -\nlist-marked -\n");
     }
     printf("back-to-fork %s\n", gtk_widget_get_sensitive(app->btn_fork) ? "on" : "off");
-    trace_main_line("tried", app->tried_box, gtk_widget_get_visible(app->tried_section));
-    trace_main_line("next", app->next_box, true);
+    printf("tried-keys %s\n", gtk_widget_get_visible(app->tried_section)
+                                  ? gtk_label_get_text(GTK_LABEL(app->tried_keys))
+                                  : "-");
+    trace_choices("tried", app->tried_box, gtk_widget_get_visible(app->tried_section));
+    trace_choices("next", app->next_box, true);
 }
 
 static void refresh(App *app)
@@ -1233,7 +1277,16 @@ static void refresh(App *app)
     gtk_widget_queue_draw(app->board);
 
     if (app->trace) {
+        GString *path = g_string_new(NULL);
+
         trace_panel(app);
+        for (Node *n = cur; n->parent; n = n->parent) {
+            if (path->len)
+                g_string_prepend_c(path, ' ');
+            g_string_prepend(path, n->san);
+        }
+        printf("path %s\n", path->len ? path->str : "-");
+        g_string_free(path, TRUE);
         printf("at %s\n", label);
         fflush(stdout);
     }
@@ -1324,7 +1377,7 @@ static gboolean on_window_delete(GtkWidget *widget G_GNUC_UNUSED, GdkEvent *even
     bool losing_moves = app->unsaved;
 
     /* Remember where the study was left, unless there is nothing new to record. */
-    if (app->unsaved || app->cur != app->opened_at)
+    if (app->unsaved || place_changed(app))
         save(app);
     if (!app->save_error || !losing_moves)
         return FALSE;
@@ -1369,7 +1422,7 @@ static gboolean on_terminate(gpointer data)
     if (app->terminating)
         return G_SOURCE_CONTINUE;
     app->terminating = true;
-    if (app->unsaved || app->cur != app->opened_at)
+    if (app->unsaved || place_changed(app))
         save(app);
     if (app->save_error && app->unsaved)
         g_printerr("chess-study: %s\n", app->save_error);
@@ -1421,7 +1474,7 @@ static void build_window(App *app)
         ".study-feedback.error { color: #b3261e; }"
         ".study-moves { font-size: 115%; }";
     GtkCssProvider *provider = gtk_css_provider_new();
-    GtkWidget *content, *side, *row, *nav, *choices, *section, *header, *hint, *scroller, *tools;
+    GtkWidget *content, *side, *row, *nav, *choices, *section, *header, *scroller, *tools;
     GtkWidget *flip;
     GtkTextBuffer *buffer;
     char *title, *name;
@@ -1519,9 +1572,9 @@ static void build_window(App *app)
     header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     section = wrapped_label("Moves tried here", "study-section");
     gtk_box_pack_start(GTK_BOX(header), section, TRUE, TRUE, 0);
-    hint = gtk_label_new("\u2191 \u2193 or S to switch");
-    add_class(hint, "study-hint");
-    gtk_box_pack_end(GTK_BOX(header), hint, FALSE, FALSE, 0);
+    app->tried_keys = gtk_label_new("");
+    add_class(app->tried_keys, "study-hint");
+    gtk_box_pack_end(GTK_BOX(header), app->tried_keys, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(app->tried_section), header, FALSE, FALSE, 0);
     app->tried_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_box_pack_start(GTK_BOX(app->tried_section), app->tried_box, FALSE, FALSE, 0);
@@ -1666,14 +1719,16 @@ int main(int argc, char **argv)
 
     app.trace = g_getenv("CHESS_STUDY_TRACE") != NULL;
     app.spans = g_array_new(FALSE, FALSE, sizeof(Span));
-    app.stood = g_hash_table_new(NULL, NULL);
-    app.stood_before = g_hash_table_new(NULL, NULL);
+    app.reply_in = g_hash_table_new(NULL, NULL);
+    app.reply_before = g_hash_table_new(NULL, NULL);
     app.list_stale = true;
     app.selected = -1;
     app.board_x = app.board_y = app.square = -1;
     visit(&app, app.study->saved_cursor ? app.study->saved_cursor
                                         : study_default_cursor(app.study));
     app.opened_at = app.cur;
+    app.opened_swap_back = app.study->swap_back;
+    app.opened_swap_into = app.study->swap_into;
 
     build_window(&app);
     refresh(&app);
@@ -1686,8 +1741,8 @@ int main(int argc, char **argv)
     exit_code = app.unsaved ? 1 : 0;
     study_free(app.study);
     g_array_free(app.spans, TRUE);
-    g_hash_table_destroy(app.stood);
-    g_hash_table_destroy(app.stood_before);
+    g_hash_table_destroy(app.reply_in);
+    g_hash_table_destroy(app.reply_before);
     g_free(app.path);
     g_free(app.message);
     g_free(app.save_error);

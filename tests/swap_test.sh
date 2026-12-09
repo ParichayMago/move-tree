@@ -69,19 +69,21 @@ expect_list_mark "4. c3"
 key End;    expect_at "5. d4"
 expect_moves "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 (3... Nf6) 4. c3 Nf6 5. d4 *"
 
-# The other reply keeps its place in the same way once it has a line of its own.
+# The move the key was pressed on is kept while the board moves on in the other
+# reply, even by a move played there, and the next press brings it back.
 key s;      expect_at "3... Nf6"
 drag e1 g1; expect_at "4. O-O"
 key s;      expect_at "5. d4"
 expect_marks "d2>d4"
-key s;      expect_at "4. O-O"
-expect_marks "e1>g1"
-expect_list_mark "4. O-O"
+expect_list_mark "5. d4"
+# Coming back uses that place up. The next press goes by the moves again: to
+# the other reply itself, which has no 5. d4, and not to the 4. O-O just left.
+key s;      expect_at "3... Nf6"
 key s;      expect_at "5. d4"
 expect_moves "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 (3... Nf6 4. O-O) 4. c3 Nf6 5. d4 *"
 
-# Places reached with the arrows count as well as those reached with the key:
-# it goes back to wherever the board last stood in a different reply.
+# Standing on a reply, the arrows flip between them as before, and the key
+# follows on from wherever they left the board.
 key b;      expect_at "3. Bc4"
 key Right;  expect_at "3... Bc5"
 key Down;   expect_at "3... Nf6"
@@ -89,7 +91,8 @@ key Up;     expect_at "3... Bc5"
 key Down;   expect_at "3... Nf6"
 key s;      expect_at "3... Bc5"
 key s;      expect_at "3... Nf6"
-# Stepping about inside one reply does not lose the place kept in the other.
+# Stepping about in the other reply, back to the fork and down its line, does
+# not lose the move the key was pressed on.
 key Up;     expect_at "3... Bc5"
 key End;    expect_at "5. d4"
 key Left;   expect_at "4... Nf6"
@@ -98,13 +101,19 @@ key s;      expect_at "3... Nf6"
 key Left;   expect_at "3. Bc4"
 key Right;  expect_at "3... Nf6"
 key Right;  expect_at "4. O-O"
+key b;      expect_at "3. Bc4"
+key Right;  expect_at "3... Nf6"
 key s;      expect_at "4. c3"
-key s;      expect_at "4. O-O"
+# Standing on a different reply does: then the key goes by the moves again.
+key s;      expect_at "3... Nf6"
+key Up;     expect_at "3... Bc5"
+key Down;   expect_at "3... Nf6"
+key s;      expect_at "3... Bc5"
+key s;      expect_at "3... Nf6"
 
 # A reply played on the board is swapped like one that came from the file: one
 # press goes back to the reply that was on the board before it. With three
 # replies that is not simply the next one in the list, which here is 3... Bc5.
-key Left;   expect_at "3... Nf6"
 key Left;   expect_at "3. Bc4"
 play d7 d6; expect_at "3... d6"
 expect_moves "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 (3... Nf6 4. O-O) (3... d6) 4. c3 Nf6 5. d4 *"
@@ -115,59 +124,73 @@ key Down;   expect_at "3... Bc5"
 key Down;   expect_at "3... Nf6"
 key Down;   expect_at "3... d6"
 key s;      expect_at "3... Nf6"
-
-# Deleting the move the board is on forgets that place and no other.
+key s;      expect_at "3... d6"
+# With a place kept in one reply, standing on a third gives it up as well.
+key Up;     expect_at "3... Nf6"
 key Up;     expect_at "3... Bc5"
 key End;    expect_at "5. d4"
 key s;      expect_at "3... Nf6"
-key Right;  expect_at "4. O-O"
+key Down;   expect_at "3... d6"
+key Up;     expect_at "3... Nf6"
+key s;      expect_at "3... d6"
+key s;      expect_at "3... Nf6"
+key Down;   expect_at "3... d6"
+
+# A reply that is deleted is forgotten as one to swap to; the others are not.
+key Delete; expect_at "3. Bc4"
+expect_moves "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 (3... Nf6 4. O-O) 4. c3 Nf6 5. d4 *"
+key Right;  expect_at "3... Bc5"
+key s;      expect_at "3... Nf6"
+key s;      expect_at "3... Bc5"
+# Deleting a move in the reply being stood in leaves the place kept in the other.
+key End;    expect_at "5. d4"
+key s;      expect_at "3... Nf6"
 key s;      expect_at "5. d4"
 key Delete; expect_at "4... Nf6"
-expect_moves "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 (3... Nf6 4. O-O) (3... d6) 4. c3 Nf6 *"
-key s;      expect_at "4. O-O"
+expect_moves "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 (3... Nf6 4. O-O) 4. c3 Nf6 *"
+key s;      expect_at "3... Nf6"
+key Right;  expect_at "4. O-O"
+key Delete; expect_at "3... Nf6"
+expect_moves "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 (3... Nf6) 4. c3 Nf6 *"
 key s;      expect_at "4... Nf6"
+expect_marks "g8>f6"
+expect_list_mark "Nf6"
 
-# A fork further down a reply is the nearest one behind the moves after it, so
-# there the key swaps those moves and not the replies above.
+# Deleting a whole reply and playing it in again starts it afresh.
 key Left;   expect_at "4. c3"
 key Left;   expect_at "3... Bc5"
-play d2 d3; expect_at "4. d3"
-key s;      expect_at "4. c3"
-key Right;  expect_at "4... Nf6"
-key s;      expect_at "4. d3"
-key s;      expect_at "4... Nf6"
-# Back on the reply itself, the key swaps replies again.
-key Left;   expect_at "4. c3"
-key Left;   expect_at "3... Bc5"
-key s;      expect_at "4. O-O"
-key s;      expect_at "3... Bc5"
-expect_saved "3. Bc4 Bc5 (3... Nf6 4. O-O) (3... d6) 4. c3 (4. d3) 4..."
-
-# Deleting a whole reply forgets every place in it, the fork inside it included,
-# so the same moves played in again start afresh. The other reply keeps its place.
 key Delete
 confirm_delete
 expect_at "3. Bc4"
-expect_moves "1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 (3... d6) 4. O-O *"
+expect_moves "1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 *"
+expect_ignored key s
 play f8 c5; expect_at "3... Bc5"
 play c2 c3; expect_at "4. c3"
-key Left;   expect_at "3... Bc5"
-play d2 d3; expect_at "4. d3"
-key s;      expect_at "4. c3"
-key s;      expect_at "4. d3"
-key Left;   expect_at "3... Bc5"
-key s;      expect_at "4. O-O"
-key s;      expect_at "3... Bc5"
-expect_moves "1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 (3... d6) (3... Bc5 4. c3 (4. d3)) 4. O-O *"
-
-# The study reopens where the key left it, with no memory of earlier places:
-# the key starts again with the next reply in the list, at its first move.
-stop_app
-expect_saved '[StudyCursor "e4 e5 Nf3 Nc6 Bc4 Bc5"]'
-start_app
-expect_at "3... Bc5"
 key s;      expect_at "3... Nf6"
-key s;      expect_at "3... Bc5"
+key s;      expect_at "4. c3"
+expect_moves "1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 (3... Bc5 4. c3) *"
+
+# The study reopens where the key left it, and the key works from there.
 stop_app
+expect_saved '[StudyCursor "e4 e5 Nf3 Nc6 Bc4 Bc5 c3"]'
+start_app
+expect_at "4. c3"
+key s;      expect_at "3... Nf6"
+key s;      expect_at "4. c3"
+
+# A kept place that is deleted, here along with everything after 3. Bc4, is
+# given up and is not saved with what is left of the study.
+key s;      expect_at "3... Nf6"
+key Left;   expect_at "3. Bc4"
+key Delete
+confirm_delete
+expect_at "2... Nc6"
+expect_moves "1. e4 e5 2. Nf3 Nc6 *"
+play f1 c4; expect_at "3. Bc4"
+play f8 c5; expect_at "3... Bc5"
+expect_ignored key s
+stop_app
+expect_moves "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 *"
+! grep -q StudySwap "$study" || fail "a place that was deleted is still in the file"
 
 finish "swap test"

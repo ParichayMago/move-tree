@@ -26,7 +26,7 @@ The study is saved in that order and reopens in it.
 | Step back or forward | `←` `→`, or the arrow buttons |
 | Jump back to the nearest fork behind you (a position with more than one move tried) | The "Back to fork" button, or `B` |
 | Flip between the moves tried from one position | `↑` `↓`, or click one under "Moves tried here" |
-| Swap the reply you are on, or are reading the line of, for the other one at the fork behind you, and back | `S` |
+| Swap the reply you are in for the other one at the first fork behind you, and back | `S` |
 | Go to any move | Click it in the move list, or under "Next move" |
 | Jump to the start or the end of the line | `Home` `End` |
 | Delete the current move and what follows it | `Delete` (asks first if moves follow) |
@@ -35,13 +35,17 @@ The study is saved in that order and reopens in it.
 Stepping forward follows the move you looked at last. Where a position has several
 moves tried, arrows on the board show them all.
 
-`S` works from a reply or from any move further down its line, whether the replies
-came from the file or were played on the board. It takes you to the move you last
-stood on in a different reply, so pressing it again brings you back to the move you
-pressed it on and you keep your place in both lines. A reply you have not been in
-since the study was opened is entered at its first move. Where more than two replies
-were tried, `S` swaps the last two you were in and `↑` `↓` step through them all.
-With no fork behind you there is nothing to swap and it does nothing.
+`S` swaps between the replies at the first fork on the way from the start to where
+you stand, whether they came from the file or were played on the board. It works from
+a reply and from any move in its lines. Where the other reply has the same moves
+after it, you land on the same move there; where it does not, you land on the reply
+itself. The move you pressed `S` on is kept: wander in the other reply as you like,
+step, jump back to the fork, play moves there, even close and reopen the study, and
+the next `S` brings you back to it. The place is given up once you stand on a
+different reply some other way, or when the move is deleted. A fork further down,
+inside a reply, is part of that reply: `S` does not swap its moves, `↑` `↓` do. Where
+more than two replies were tried, `S` goes to the one you were in last and `↑` `↓` step
+through them all. With no fork behind you there is nothing to swap and it does nothing.
 
 Two colours point things out and are never shared:
 
@@ -62,10 +66,11 @@ Changes are saved as you make them to `study.pgn` in the folder you run from, an
 board reopens where you left it. `fixtures/opening.pgn` is only read. Remove `study.pgn`
 to start again from the starter study.
 
-`study.pgn` is ordinary PGN with the alternatives in parentheses, plus one extra header,
-`StudyCursor`, for the place you left. To work on another file, run
-`build/chess-study other.pgn`. A file holds one game. Comments and annotation marks in a
-file are kept when it is saved but are not shown yet.
+`study.pgn` is ordinary PGN with the alternatives in parentheses, plus a few extra
+headers: `StudyCursor` for the place you left and, while `S` has a move to bring you
+back to, `StudySwapBack` and `StudySwapReply` for that move and the reply you went to.
+To work on another file, run `build/chess-study other.pgn`. A file holds one game.
+Comments and annotation marks in a file are kept when it is saved but are not shown yet.
 
 ## Tests
 

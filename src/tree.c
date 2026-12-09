@@ -4,6 +4,8 @@
 #include <string.h>
 
 #define CURSOR_TAG "StudyCursor"
+#define SWAP_BACK_TAG "StudySwapBack"
+#define SWAP_INTO_TAG "StudySwapReply"
 #define WRAP_COLUMN 80
 
 /* ---- Tree ---------------------------------------------------------------- */
@@ -104,11 +106,28 @@ Node *node_fork_behind(const Node *node)
     return NULL;
 }
 
-Node *node_reply_at_fork(const Node *node)
+Node *node_first_reply(const Node *node)
 {
+    const Node *reply = NULL;
+
     for (const Node *n = node; n->parent; n = n->parent)
         if (n->parent->n_children > 1)
-            return (Node *)n;
+            reply = n;
+    return (Node *)reply;
+}
+
+Node *node_same_moves_from(const Node *node, const Node *from, Node *to)
+{
+    Node *before;
+
+    if (node == from)
+        return to;
+    if (!node->parent)
+        return NULL;
+    before = node_same_moves_from(node->parent, from, to);
+    for (int i = 0; before && i < before->n_children; i++)
+        if (move_equal(before->children[i]->move, node->move))
+            return before->children[i];
     return NULL;
 }
 
@@ -427,6 +446,31 @@ static char *read_moves(Reader *r, Study *study)
     return error;
 }
 
+/*
+ * The move reached from the start by the moves named, e.g. "e4 e5 Nf3". Where they
+ * stop matching the study, the last move that did match, or NULL if `exact`.
+ */
+static Node *follow_path(const Study *study, const char *path, bool exact)
+{
+    char **moves = g_strsplit(path, " ", -1);
+    Node *node = study->root;
+
+    for (char **m = moves; *m && node; m++) {
+        Node *match = NULL;
+        for (int i = 0; i < node->n_children; i++)
+            if (strcmp(node->children[i]->san, *m) == 0)
+                match = node->children[i];
+        if (!match) {
+            if (exact)
+                node = NULL;
+            break;
+        }
+        node = match;
+    }
+    g_strfreev(moves);
+    return node;
+}
+
 Study *study_parse(const char *text, char **error)
 {
     Study *study = study_new();
@@ -454,21 +498,17 @@ Study *study_parse(const char *text, char **error)
 
     cursor = find_tag(study, CURSOR_TAG);
     if (cursor) {
-        char **moves = g_strsplit(cursor, " ", -1);
-        Node *node = study->root;
-        for (char **m = moves; *m; m++) {
-            Node *match = NULL;
-            for (int i = 0; i < node->n_children; i++)
-                if (strcmp(node->children[i]->san, *m) == 0)
-                    match = node->children[i];
-            if (!match)
-                break;
-            node = match;
-        }
-        g_strfreev(moves);
-        study->saved_cursor = node;
+        study->saved_cursor = follow_path(study, cursor, false);
         remove_tag(study, CURSOR_TAG);
     }
+    if (find_tag(study, SWAP_BACK_TAG) && find_tag(study, SWAP_INTO_TAG)) {
+        study->swap_back = follow_path(study, find_tag(study, SWAP_BACK_TAG), true);
+        study->swap_into = follow_path(study, find_tag(study, SWAP_INTO_TAG), true);
+        if (!study->swap_back || !study->swap_into)
+            study->swap_back = study->swap_into = NULL;
+    }
+    remove_tag(study, SWAP_BACK_TAG);
+    remove_tag(study, SWAP_INTO_TAG);
     return study;
 }
 
@@ -567,6 +607,20 @@ static void append_tag(GString *out, const char *name, const char *value)
     g_string_append(out, "\"]\n");
 }
 
+/* Records a move as the moves that lead to it from the start. */
+static void append_path_tag(GString *out, const char *name, const Node *node)
+{
+    GString *path = g_string_new(NULL);
+
+    for (const Node *n = node; n->parent; n = n->parent) {
+        if (path->len)
+            g_string_prepend_c(path, ' ');
+        g_string_prepend(path, n->san);
+    }
+    append_tag(out, name, path->str);
+    g_string_free(path, TRUE);
+}
+
 char *study_to_pgn(const Study *study, const Node *cursor)
 {
     static const char *const roster[][2] = {
@@ -583,15 +637,11 @@ char *study_to_pgn(const Study *study, const Node *cursor)
     }
     for (int i = 0; i < study->n_tags; i++)
         append_tag(out, study->tags[i].name, study->tags[i].value);
-    if (cursor && cursor->parent) {
-        GString *path = g_string_new(NULL);
-        for (const Node *n = cursor; n->parent; n = n->parent) {
-            if (path->len)
-                g_string_prepend_c(path, ' ');
-            g_string_prepend(path, n->san);
-        }
-        append_tag(out, CURSOR_TAG, path->str);
-        g_string_free(path, TRUE);
+    if (cursor && cursor->parent)
+        append_path_tag(out, CURSOR_TAG, cursor);
+    if (study->swap_back && study->swap_into) {
+        append_path_tag(out, SWAP_BACK_TAG, study->swap_back);
+        append_path_tag(out, SWAP_INTO_TAG, study->swap_into);
     }
     g_string_append_c(out, '\n');
 

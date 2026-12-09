@@ -254,12 +254,12 @@ static void test_opening_fixture(void)
     CHECK(node_fork_behind(study->root) == NULL);
 
     /* ...and the reply that was taken there is the one to swap for another. */
-    CHECK(node_reply_at_fork(child(child(nf6, "Ng5"), "d5")) == nf6);
-    CHECK(node_reply_at_fork(nf6) == nf6);
-    CHECK(node_reply_at_fork(bc5) == bc5);
-    CHECK(node_reply_at_fork(fork) == NULL);
-    CHECK(node_reply_at_fork(fork->parent) == NULL);
-    CHECK(node_reply_at_fork(study->root) == NULL);
+    CHECK(node_first_reply(child(child(nf6, "Ng5"), "d5")) == nf6);
+    CHECK(node_first_reply(nf6) == nf6);
+    CHECK(node_first_reply(bc5) == bc5);
+    CHECK(node_first_reply(fork) == NULL);
+    CHECK(node_first_reply(fork->parent) == NULL);
+    CHECK(node_first_reply(study->root) == NULL);
 
     CHECK(add(fork, "Ke7", &created) != NULL);
     CHECK(add(fork, "Qh4", &created) != NULL);
@@ -383,14 +383,116 @@ static void test_entry_order(void)
         g_free(written);
 
         /* Whichever reply the line is in, the fork offers the same replies to swap to. */
-        CHECK(node_reply_at_fork(nf6) == nf6 && node_reply_at_fork(bc5) == bc5);
-        CHECK(node_reply_at_fork(be7) == be7);
+        CHECK(node_first_reply(nf6) == nf6 && node_first_reply(bc5) == bc5);
+        CHECK(node_first_reply(be7) == be7);
         study_free(study);
     } else {
         printf("  %s\n", error);
         g_free(error);
     }
     g_free(second);
+}
+
+/* Each reply at 3. Bc4 with White tries of its own: where the swap key lands. */
+static void test_same_moves(void)
+{
+    static const char *const lines[] = {
+        "e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d4", "e4 e5 Nf3 Nc6 Bc4 Bc5 d3 Nf6",
+        "e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Bc5", NULL,
+    };
+    Study *study = study_new();
+    Node *fork, *bc5, *nf6, *bc5_c3, *bc5_d3, *nf6_d3;
+    char *written;
+
+    for (const char *const *line = lines; *line; line++)
+        CHECK(play_line(study, *line) != NULL);
+    written = study_to_pgn(study, NULL);
+    CHECK_STR(movetext(written), "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 (3... Nf6 4. d3 Bc5) 4. c3 (4. d3 Nf6) "
+                                 "4... Nf6\n5. d4 *\n");
+    g_free(written);
+
+    fork = study_default_cursor(study);
+    bc5 = child(fork, "Bc5");
+    nf6 = child(fork, "Nf6");
+    bc5_c3 = child(bc5, "c3");
+    bc5_d3 = child(bc5, "d3");
+    nf6_d3 = child(nf6, "d3");
+    CHECK(bc5_c3 && bc5_d3 && nf6_d3 && bc5_d3 != nf6_d3);
+
+    /* White's tries under 3... Bc5 are part of that reply, not replies to swap between. */
+    CHECK(node_first_reply(bc5_d3) == bc5 && node_first_reply(bc5_c3) == bc5);
+    CHECK(node_first_reply(child(bc5_c3, "Nf6")) == bc5);
+    CHECK(node_first_reply(nf6_d3) == nf6);
+    CHECK(node_fork_behind(bc5_d3) == bc5);
+
+    /* The same move in the other reply, in either direction; the replies themselves match. */
+    CHECK(node_same_moves_from(bc5_d3, bc5, nf6) == nf6_d3);
+    CHECK(node_same_moves_from(nf6_d3, nf6, bc5) == bc5_d3);
+    CHECK(node_same_moves_from(bc5, bc5, nf6) == nf6);
+    /* A move the other reply does not have, or only starts on, has no counterpart. */
+    CHECK(node_same_moves_from(bc5_c3, bc5, nf6) == NULL);
+    CHECK(node_same_moves_from(child(bc5_c3, "Nf6"), bc5, nf6) == NULL);
+    CHECK(node_same_moves_from(child(bc5_d3, "Nf6"), bc5, nf6) == NULL);
+    CHECK(node_same_moves_from(child(nf6_d3, "Bc5"), nf6, bc5) == NULL);
+    /* A move that is not in the line asked about has none either. */
+    CHECK(node_same_moves_from(fork, bc5, nf6) == NULL);
+
+    /* The place to swap back to is saved with the study and read back with it. */
+    study->swap_back = bc5_c3;
+    study->swap_into = nf6;
+    written = study_to_pgn(study, nf6_d3);
+    CHECK(strstr(written, "[StudyCursor \"e4 e5 Nf3 Nc6 Bc4 Nf6 d3\"]\n"
+                          "[StudySwapBack \"e4 e5 Nf3 Nc6 Bc4 Bc5 c3\"]\n"
+                          "[StudySwapReply \"e4 e5 Nf3 Nc6 Bc4 Nf6\"]\n\n") != NULL);
+    {
+        char *error = NULL, *rewritten, label[32];
+        Study *reread = study_parse(written, &error);
+
+        CHECK(reread != NULL);
+        if (reread) {
+            CHECK(reread->swap_back && reread->swap_into);
+            CHECK(reread->swap_back == child(child(study_default_cursor(reread), "Bc5"), "c3"));
+            CHECK(reread->swap_into == child(study_default_cursor(reread), "Nf6"));
+            node_label(reread->saved_cursor, label, sizeof label);
+            CHECK_STR(label, "4. d3");
+            CHECK(node_first_reply(reread->saved_cursor) == reread->swap_into);
+            rewritten = study_to_pgn(reread, reread->saved_cursor);
+            CHECK_STR(rewritten, written);
+            g_free(rewritten);
+            /* Without one, nothing about it is written. */
+            reread->swap_back = reread->swap_into = NULL;
+            rewritten = study_to_pgn(reread, reread->saved_cursor);
+            CHECK(strstr(rewritten, "StudySwap") == NULL);
+            g_free(rewritten);
+            study_free(reread);
+        } else {
+            printf("  %s\n", error);
+            g_free(error);
+        }
+    }
+    g_free(written);
+    study_free(study);
+
+    /* A place the study no longer has, or only half of the pair, is dropped. */
+    {
+        static const char *const stale[] = {
+            "[StudySwapBack \"e4 c5\"]\n[StudySwapReply \"e4 e5\"]\n\n1. e4 e5 (1... d5) *\n",
+            "[StudySwapBack \"e4 d5\"]\n\n1. e4 e5 (1... d5) *\n",
+            "[StudySwapReply \"e4 e5\"]\n\n1. e4 e5 (1... d5) *\n",
+        };
+        for (size_t i = 0; i < G_N_ELEMENTS(stale); i++) {
+            Study *reread = study_parse(stale[i], NULL);
+            CHECK(reread != NULL);
+            if (!reread)
+                continue;
+            CHECK(reread->swap_back == NULL && reread->swap_into == NULL);
+            written = study_to_pgn(reread, NULL);
+            CHECK(strstr(written, "StudySwap") == NULL);
+            CHECK_STR(movetext(written), "1. e4 e5 (1... d5) *\n");
+            g_free(written);
+            study_free(reread);
+        }
+    }
 }
 
 static void test_pgn_details(void)
@@ -422,11 +524,12 @@ static void test_pgn_details(void)
         CHECK(node_fork_behind(f4->children[0]->children[0]) == f4);
         CHECK(node_fork_behind(f4) == e5);
         CHECK(node_fork_behind(e5) == NULL);
-        /* Inside a nested alternative the nearer fork is the one that counts. */
-        CHECK(node_reply_at_fork(f4->children[0]->children[0]) == f4->children[0]);
-        CHECK(node_reply_at_fork(f4->children[1]) == f4->children[1]);
-        CHECK(node_reply_at_fork(f4) == f4);
-        CHECK(node_reply_at_fork(e5) == NULL);
+        /* ...but the replies to swap between are those at the first fork, however deep. */
+        CHECK(node_first_reply(f4->children[0]->children[0]) == f4);
+        CHECK(node_first_reply(f4->children[1]) == f4);
+        CHECK(node_first_reply(f4) == f4);
+        CHECK(node_first_reply(e5->children[0]) == e5->children[0]);
+        CHECK(node_first_reply(e5) == NULL);
         written = study_to_pgn(study, NULL);
         CHECK_STR(written, expected);
         g_free(written);
@@ -502,6 +605,7 @@ int main(void)
     test_notation();
     test_opening_fixture();
     test_entry_order();
+    test_same_moves();
     test_pgn_details();
     test_pgn_errors();
 
