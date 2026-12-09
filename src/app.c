@@ -13,11 +13,14 @@
 /*
  * Two things are pointed out, in colours that are never shared: gold is the move
  * that led to the position on the board, green is the move about to be played.
+ * Grey says which of the moves tried from a position is saved as the main line,
+ * and looks the same whichever of them is gold or green at the time.
  */
 #define MARK_ON_LIGHT "#f8dc4e"
 #define MARK_ON_DARK "#e9c22e"
 #define MARK_EDGE "#8a5d00"
 #define REPLY_GREEN "#1f7a38"
+#define MAIN_GREY "#6a6e73"
 
 #define BOARD_MARGIN 12
 #define DRAG_THRESHOLD 4.0
@@ -35,6 +38,8 @@ typedef struct {
     char *path;
     bool unsaved; /* the tree has changes that are not in the file yet */
     bool terminating;
+    /* For the swap key, by fork: the last place stood behind it, and before that reply. */
+    GHashTable *stood, *stood_before;
     char *message;
     char *save_error;
 
@@ -97,12 +102,55 @@ static void clear_selection(App *app)
     app->promoting = false;
 }
 
+static bool is_within(const Node *node, const Node *line)
+{
+    for (; node; node = node->parent)
+        if (node == line)
+            return true;
+    return false;
+}
+
+/*
+ * Records, for every fork behind a move, that the board stood here in one of its
+ * replies, and keeps the place it last stood in a different reply: that is where
+ * the swap key goes. A fork's own replies reach down to the next fork, which stands
+ * in for the moves beyond it.
+ */
+static void note_place(App *app, Node *node)
+{
+    Node *place = node;
+
+    for (Node *reply = node; reply->parent; reply = reply->parent) {
+        Node *fork = reply->parent, *last;
+
+        if (fork->n_children < 2)
+            continue;
+        last = g_hash_table_lookup(app->stood, fork);
+        if (last && !is_within(last, reply))
+            g_hash_table_insert(app->stood_before, fork, last);
+        g_hash_table_insert(app->stood, fork, place);
+        place = fork;
+    }
+}
+
+static gboolean place_is_within(gpointer fork, gpointer place, gpointer line)
+{
+    return is_within(fork, line) || is_within(place, line);
+}
+
+static void forget_places_within(App *app, Node *line)
+{
+    g_hash_table_foreach_remove(app->stood, place_is_within, line);
+    g_hash_table_foreach_remove(app->stood_before, place_is_within, line);
+}
+
 /* Goes to a move and remembers the way, so stepping forward later retraces it. */
 static void visit(App *app, Node *node)
 {
     for (Node *n = node; n->parent; n = n->parent)
         n->parent->next = node_child_index(n);
     app->cur = node;
+    note_place(app, node);
     clear_selection(app);
 }
 
@@ -172,6 +220,31 @@ static void switch_choice(App *app, int step)
         clear_selection(app);
         refresh(app);
     }
+}
+
+/*
+ * Changes places with another reply at the nearest fork behind, from anywhere down
+ * a reply's line: back to the move last stood on in a different reply, so that a
+ * second press returns to where the first was made. Before any other reply has
+ * been stood in, the next one in the list is entered at its first move.
+ */
+static void swap_reply(App *app)
+{
+    Node *here = node_reply_at_fork(app->cur), *fork, *target, *reply;
+
+    if (!here)
+        return;
+    fork = here->parent;
+    target = g_hash_table_lookup(app->stood_before, fork);
+    reply = target ? node_reply_at_fork(target) : NULL;
+    /* A fork added above the place since then is as far as this fork's replies now reach. */
+    while (reply && reply->parent != fork) {
+        target = reply->parent;
+        reply = node_reply_at_fork(target);
+    }
+    if (!reply || reply == here)
+        target = fork->children[(node_child_index(here) + 1) % fork->n_children];
+    go_to(app, target);
 }
 
 static char *list_of_labels(Node **nodes, int count)
@@ -266,8 +339,10 @@ static void delete_current(App *app)
             return;
     }
 
+    forget_places_within(app, node);
     node_delete(node);
     app->cur = parent;
+    note_place(app, parent);
     clear_selection(app);
     app->list_stale = true;
     if (after == 0)
@@ -926,9 +1001,26 @@ static gboolean reveal_choice(gpointer data)
     return G_SOURCE_REMOVE;
 }
 
-/* `role` is "current" for the move on the board, "followed" for the one about to be played. */
+/* For the window tests: where the main-line mark was drawn, in window coordinates. */
+static gboolean trace_main_mark(GtkWidget *mark, cairo_t *cr G_GNUC_UNUSED, gpointer data)
+{
+    App *app = data;
+    int x = 0, y = 0;
+
+    if (gtk_widget_translate_coordinates(mark, app->window, 0, 0, &x, &y)) {
+        printf("main-mark %d %d %d %d\n", x, y, gtk_widget_get_allocated_width(mark),
+               gtk_widget_get_allocated_height(mark));
+        fflush(stdout);
+    }
+    return FALSE;
+}
+
+/*
+ * `role` is "current" for the move on the board, "followed" for the one about to be
+ * played. `main_line` marks the move that is saved outside the parentheses.
+ */
 static GtkWidget *add_choice(App *app, GtkWidget *box, Node *node, const char *role,
-                             const char *note)
+                             bool main_line, const char *note)
 {
     GtkWidget *button = gtk_button_new();
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -940,9 +1032,22 @@ static GtkWidget *add_choice(App *app, GtkWidget *box, Node *node, const char *r
     add_class(name, "study-name");
     gtk_label_set_xalign(GTK_LABEL(name), 0);
     gtk_box_pack_start(GTK_BOX(row), name, TRUE, TRUE, 0);
-    aside = gtk_label_new(note);
-    add_class(aside, "study-note");
-    gtk_box_pack_end(GTK_BOX(row), aside, FALSE, FALSE, 0);
+    if (note) {
+        aside = gtk_label_new(note);
+        add_class(aside, "study-note");
+        gtk_box_pack_end(GTK_BOX(row), aside, FALSE, FALSE, 0);
+    }
+    if (main_line) {
+        GtkWidget *mark = gtk_label_new("main line");
+        add_class(mark, "study-main");
+        gtk_widget_set_valign(mark, GTK_ALIGN_CENTER);
+        gtk_widget_set_tooltip_text(mark, "Saved as the main line. The other moves tried here "
+                                          "are saved in parentheses.");
+        gtk_box_pack_end(GTK_BOX(row), mark, FALSE, FALSE, 0);
+        g_object_set_data(G_OBJECT(button), "main-mark", mark);
+        if (app->trace)
+            g_signal_connect(mark, "draw", G_CALLBACK(trace_main_mark), app);
+    }
     gtk_container_add(GTK_CONTAINER(button), row);
 
     add_class(button, "study-choice");
@@ -975,8 +1080,7 @@ static void rebuild_choices(App *app)
         for (int i = 0; i < parent->n_children; i++) {
             Node *option = parent->children[i];
             GtkWidget *row = add_choice(app, app->tried_box, option,
-                                        option == cur ? "current" : NULL,
-                                        i == 0 ? "main line" : "");
+                                        option == cur ? "current" : NULL, i == 0, NULL);
             if (option == cur)
                 app->shown_choice = row;
         }
@@ -987,14 +1091,10 @@ static void rebuild_choices(App *app)
     empty_box(app->next_box);
     for (int i = 0; i < cur->n_children; i++) {
         bool followed = cur->n_children > 1 && cur->children[i] == next_of(cur);
-        const char *note = "";
         GtkWidget *row;
 
-        if (cur->n_children > 1 && i == 0)
-            note = followed ? "main line  \u2192" : "main line";
-        else if (followed)
-            note = "\u2192";
-        row = add_choice(app, app->next_box, cur->children[i], followed ? "followed" : NULL, note);
+        row = add_choice(app, app->next_box, cur->children[i], followed ? "followed" : NULL,
+                         cur->n_children > 1 && i == 0, followed ? "\u2192" : NULL);
         if (followed)
             gtk_widget_set_tooltip_text(row, tried ? "\u2192 steps into this move"
                                                    : "\u2192 steps into this move; "
@@ -1024,6 +1124,24 @@ static void rebuild_choices(App *app)
                            "nothing is replaced.");
 }
 
+/* Prints the moves in one list of choices that carry the main-line mark, or "-". */
+static void trace_main_line(const char *list, GtkWidget *box, bool shown)
+{
+    GList *rows = gtk_container_get_children(GTK_CONTAINER(box));
+    GString *marked = g_string_new(NULL);
+
+    for (GList *item = rows; item && shown; item = item->next) {
+        char label[32];
+        if (!g_object_get_data(item->data, "main-mark"))
+            continue;
+        node_label(g_object_get_data(item->data, "node"), label, sizeof label);
+        g_string_append_printf(marked, "%s%s", marked->len ? ", " : "", label);
+    }
+    printf("%s-main-line %s\n", list, marked->len ? marked->str : "-");
+    g_string_free(marked, TRUE);
+    g_list_free(rows);
+}
+
 /* For the window tests: what the panel shows, read back from the widgets themselves. */
 static void trace_panel(App *app)
 {
@@ -1047,6 +1165,8 @@ static void trace_panel(App *app)
         printf("list-mark -\n");
     }
     printf("back-to-fork %s\n", gtk_widget_get_sensitive(app->btn_fork) ? "on" : "off");
+    trace_main_line("tried", app->tried_box, gtk_widget_get_visible(app->tried_section));
+    trace_main_line("next", app->next_box, true);
 }
 
 static void refresh(App *app)
@@ -1180,6 +1300,10 @@ static gboolean on_key(GtkWidget *widget, GdkEventKey *event, gpointer data)
     case GDK_KEY_B:
         go_fork(app);
         return TRUE;
+    case GDK_KEY_s:
+    case GDK_KEY_S:
+        swap_reply(app);
+        return TRUE;
     case GDK_KEY_f:
     case GDK_KEY_F:
         flip_board(app);
@@ -1291,6 +1415,9 @@ static void build_window(App *app)
         ".study-choice.followed { box-shadow: inset 5px 0 0 " REPLY_GREEN "; }"
         ".study-choice.followed .study-note { background-color: " REPLY_GREEN "; color: #ffffff;"
         "  opacity: 1; font-weight: bold; border-radius: 9px; padding: 0 8px; }"
+        ".study-choice .study-main, .study-choice.current .study-main {"
+        "  background-color: " MAIN_GREY "; color: #ffffff; opacity: 1; font-size: 90%;"
+        "  font-weight: normal; text-shadow: none; border-radius: 9px; padding: 0 8px; }"
         ".study-feedback.error { color: #b3261e; }"
         ".study-moves { font-size: 115%; }";
     GtkCssProvider *provider = gtk_css_provider_new();
@@ -1392,7 +1519,7 @@ static void build_window(App *app)
     header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     section = wrapped_label("Moves tried here", "study-section");
     gtk_box_pack_start(GTK_BOX(header), section, TRUE, TRUE, 0);
-    hint = gtk_label_new("\u2191 \u2193 to switch");
+    hint = gtk_label_new("\u2191 \u2193 or S to switch");
     add_class(hint, "study-hint");
     gtk_box_pack_end(GTK_BOX(header), hint, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(app->tried_section), header, FALSE, FALSE, 0);
@@ -1539,6 +1666,8 @@ int main(int argc, char **argv)
 
     app.trace = g_getenv("CHESS_STUDY_TRACE") != NULL;
     app.spans = g_array_new(FALSE, FALSE, sizeof(Span));
+    app.stood = g_hash_table_new(NULL, NULL);
+    app.stood_before = g_hash_table_new(NULL, NULL);
     app.list_stale = true;
     app.selected = -1;
     app.board_x = app.board_y = app.square = -1;
@@ -1557,6 +1686,8 @@ int main(int argc, char **argv)
     exit_code = app.unsaved ? 1 : 0;
     study_free(app.study);
     g_array_free(app.spans, TRUE);
+    g_hash_table_destroy(app.stood);
+    g_hash_table_destroy(app.stood_before);
     g_free(app.path);
     g_free(app.message);
     g_free(app.save_error);

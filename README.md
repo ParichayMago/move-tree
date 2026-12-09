@@ -17,11 +17,16 @@ Play a move by clicking a piece and then a square, or by dragging. A move played
 another has already been tried is added beside it; nothing is replaced. Playing a move
 that is already there just goes to it.
 
+The moves tried from a position stay in the order you played them. The first one is
+the main line and stays the main line; each later one goes after those already there.
+The study is saved in that order and reopens in it.
+
 | To | Do |
 | --- | --- |
 | Step back or forward | `←` `→`, or the arrow buttons |
 | Jump back to the nearest fork behind you (a position with more than one move tried) | The "Back to fork" button, or `B` |
 | Flip between the moves tried from one position | `↑` `↓`, or click one under "Moves tried here" |
+| Swap the reply you are on, or are reading the line of, for the other one at the fork behind you, and back | `S` |
 | Go to any move | Click it in the move list, or under "Next move" |
 | Jump to the start or the end of the line | `Home` `End` |
 | Delete the current move and what follows it | `Delete` (asks first if moves follow) |
@@ -30,6 +35,14 @@ that is already there just goes to it.
 Stepping forward follows the move you looked at last. Where a position has several
 moves tried, arrows on the board show them all.
 
+`S` works from a reply or from any move further down its line, whether the replies
+came from the file or were played on the board. It takes you to the move you last
+stood on in a different reply, so pressing it again brings you back to the move you
+pressed it on and you keep your place in both lines. A reply you have not been in
+since the study was opened is entered at its first move. Where more than two replies
+were tried, `S` swaps the last two you were in and `↑` `↓` step through them all.
+With no fork behind you there is nothing to swap and it does nothing.
+
 Two colours point things out and are never shared:
 
 - **Gold** is the move that led to the position on the board. The square the piece
@@ -37,6 +50,11 @@ Two colours point things out and are never shared:
   highlighted in the move list, beside the title, and under "Moves tried here".
 - **Green** is the move about to be played: the arrow for the reply `→` will step into,
   its row under "Next move", and a piece you have picked up.
+
+Where several moves were tried from one position, a grey **main line** tag marks the
+one that is saved outside the parentheses: the one played first. It is on that move's
+row under "Moves tried here" and "Next move", looks the same whether the row is gold,
+green or neither, and does not move when you switch or swap between the moves.
 
 ## Where the study is kept
 

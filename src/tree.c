@@ -104,6 +104,14 @@ Node *node_fork_behind(const Node *node)
     return NULL;
 }
 
+Node *node_reply_at_fork(const Node *node)
+{
+    for (const Node *n = node; n->parent; n = n->parent)
+        if (n->parent->n_children > 1)
+            return (Node *)n;
+    return NULL;
+}
+
 int node_count_after(const Node *node)
 {
     int count = 0;

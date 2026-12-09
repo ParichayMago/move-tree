@@ -6,6 +6,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 app="$root/build/chess-study"
 work=$(mktemp -d)
 run="$work/run"
+study="$run/study.pgn" # the file the app saves to; a test that opens another says so here
 xvfb_pid=""
 app_pid=""
 
@@ -20,8 +21,8 @@ fail() {
     echo "FAIL: $*" >&2
     echo "--- trace" >&2
     cat "$work/trace.log" >&2 || true
-    echo "--- study.pgn" >&2
-    cat "$run/study.pgn" >&2 || true
+    echo "--- $(basename "$study")" >&2
+    cat "$study" >&2 || true
     exit 1
 }
 
@@ -41,9 +42,10 @@ done
 DISPLAY=":$(cat "$work/display")"
 export DISPLAY
 
+# Arguments are passed on to the app, e.g. the name of a study to open.
 start_app() {
     : >"$work/trace.log"
-    CHESS_STUDY_TRACE=1 timeout -k 5 120 "$app" >"$work/trace.log" 2>>"$work/errors.log" &
+    CHESS_STUDY_TRACE=1 timeout -k 5 120 "$app" "$@" >"$work/trace.log" 2>>"$work/errors.log" &
     app_pid=$!
     window=$(timeout 15 xdotool search --sync --onlyvisible --name "Chess study" | head -n 1)
     [ -n "$window" ] || fail "the window did not appear"
@@ -98,6 +100,27 @@ expect_fork_button() {
     expect_reported back-to-fork "$1"
 }
 
+# Which move carries the "main line" mark in a list of choices: "tried" for
+# "Moves tried here", "next" for "Next move". "-" when no move in it does.
+expect_main_line() {
+    expect_reported "$1-main-line" "$2"
+}
+
+# Waits until a screenshot shows the "main line" mark where the window says it
+# drew it, in its own grey: the same whether its row is gold, green or neither.
+expect_main_mark_grey() {
+    local seen="" x y width height
+    for _ in $(seq 25); do
+        if read -r x y width height <<<"$(reported main-mark)" && [ -n "$height" ]; then
+            scrot -o "$work/mark.png"
+            seen=$(python3 "$root/tests/colour_at.py" "$work/mark.png" $((x + 4)) $((y + height / 2)))
+            [ "$seen" = "#6a6e73" ] && return 0
+        fi
+        sleep 0.2
+    done
+    fail "expected the main-line mark in grey, the window shows '$seen' there"
+}
+
 updates() {
     grep -c '^at ' "$work/trace.log" || true
 }
@@ -126,16 +149,16 @@ expect_ignored() {
 
 expect_saved() {
     for _ in $(seq 50); do
-        grep -qF -- "$1" "$run/study.pgn" 2>/dev/null && return 0
+        grep -qF -- "$1" "$study" 2>/dev/null && return 0
         sleep 0.1
     done
-    fail "expected study.pgn to contain: $1"
+    fail "expected $(basename "$study") to contain: $1"
 }
 
 # Waits until the saved study's moves are exactly these: nothing more, nothing twice.
 expect_moves() {
     for _ in $(seq 50); do
-        [ "$(tail -n 1 "$run/study.pgn" 2>/dev/null)" = "$1" ] && return 0
+        [ "$(tail -n 1 "$study" 2>/dev/null)" = "$1" ] && return 0
         sleep 0.1
     done
     fail "expected the study's moves to be: $1"
@@ -192,6 +215,21 @@ drag() {
     xdotool mousemove --sync $(square_xy "$1") mousedown 1
     # shellcheck disable=SC2046
     xdotool mousemove --sync $(square_xy "$2") sleep 0.1 mouseup 1
+}
+
+# Answers "Delete" to the question asked before a move with moves after it is
+# deleted: clicks the right-hand button of the two along the question's bottom edge.
+confirm_delete() {
+    local dialog="" X Y WIDTH HEIGHT
+    for _ in $(seq 50); do
+        dialog=$(xdotool search --onlyvisible --class "chess-study" | grep -vx "$window" | head -n 1) ||
+            true
+        [ -n "$dialog" ] && break
+        sleep 0.1
+    done
+    [ -n "$dialog" ] || fail "the question about deleting did not appear"
+    eval "$(xdotool getwindowgeometry --shell "$dialog" | grep -E '^(X|Y|WIDTH|HEIGHT)=[0-9]+$')"
+    xdotool mousemove --sync $((X + WIDTH * 3 / 4)) $((Y + HEIGHT - 18)) click 1
 }
 
 shot() {

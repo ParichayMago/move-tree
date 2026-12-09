@@ -253,6 +253,14 @@ static void test_opening_fixture(void)
     CHECK(node_fork_behind(fork) == NULL);
     CHECK(node_fork_behind(study->root) == NULL);
 
+    /* ...and the reply that was taken there is the one to swap for another. */
+    CHECK(node_reply_at_fork(child(child(nf6, "Ng5"), "d5")) == nf6);
+    CHECK(node_reply_at_fork(nf6) == nf6);
+    CHECK(node_reply_at_fork(bc5) == bc5);
+    CHECK(node_reply_at_fork(fork) == NULL);
+    CHECK(node_reply_at_fork(fork->parent) == NULL);
+    CHECK(node_reply_at_fork(study->root) == NULL);
+
     CHECK(add(fork, "Ke7", &created) != NULL);
     CHECK(add(fork, "Qh4", &created) != NULL);
     CHECK(add(fork, "Bc4", &created) == NULL);
@@ -299,6 +307,92 @@ static void test_opening_fixture(void)
     study_free(study);
 }
 
+/* Plays moves in from the start, e.g. "e4 e5 Nf3"; returns the last one. */
+static Node *play_line(Study *study, const char *line)
+{
+    char **moves = g_strsplit(line, " ", -1);
+    Node *node = study->root;
+
+    for (char **m = moves; *m && node; m++)
+        node = add(node, *m, NULL);
+    g_strfreev(moves);
+    return node;
+}
+
+/* The moves of a study built by playing each line in from the start, in the order given. */
+static char *played(const char *const *lines)
+{
+    Study *study = study_new();
+    char *written, *moves;
+
+    for (; *lines; lines++)
+        CHECK(play_line(study, *lines) != NULL);
+    written = study_to_pgn(study, NULL);
+    moves = g_strdup(movetext(written));
+    g_free(written);
+    study_free(study);
+    return moves;
+}
+
+static void test_entry_order(void)
+{
+    static const char *const bc5_first[] = {"e4 e5 Nf3 Nc6 Bc4 Bc5", "e4 e5 Nf3 Nc6 Bc4 Nf6", NULL};
+    static const char *const nf6_first[] = {"e4 e5 Nf3 Nc6 Bc4 Nf6", "e4 e5 Nf3 Nc6 Bc4 Bc5", NULL};
+    static const char *const late_try[] = {"e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6", "e4 c5", "d4", NULL};
+    char *first = played(bc5_first), *second = played(nf6_first), *third = played(late_try);
+    char *error = NULL;
+    Study *study;
+
+    /* The reply played first is the main line; the second goes beside it. */
+    CHECK_STR(first, "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 (3... Nf6) *\n");
+    CHECK_STR(second, "1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 (3... Bc5) *\n");
+    /* A move tried later never goes in front of a line that was already there. */
+    CHECK_STR(third, "1. e4 (1. d4) 1... e5 (1... c5) 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 *\n");
+    g_free(first);
+    g_free(third);
+
+    /* A saved study reads back in the order it was saved, and stays in it. */
+    study = study_parse(second, &error);
+    CHECK(study != NULL);
+    if (study) {
+        Node *fork = study_default_cursor(study), *nf6, *bc5, *d6, *be7;
+        char *written = study_to_pgn(study, NULL);
+        bool created;
+
+        CHECK_STR(movetext(written), second);
+        g_free(written);
+        CHECK(fork->n_children == 2);
+        nf6 = fork->children[0];
+        bc5 = fork->children[1];
+        CHECK_STR(nf6->san, "Nf6");
+        CHECK_STR(bc5->san, "Bc5");
+
+        /* Replies added afterwards follow the ones already there, in the order played. */
+        fork->next = 1;
+        d6 = add(fork, "d6", &created);
+        CHECK(d6 && created);
+        be7 = add(fork, "Be7", &created);
+        CHECK(be7 && created && fork->n_children == 4);
+        CHECK(fork->children[0] == nf6 && fork->children[1] == bc5);
+        CHECK(fork->children[2] == d6 && fork->children[3] == be7);
+        CHECK(fork->children[fork->next] == bc5);
+        CHECK(add(fork, "Bc5", &created) == bc5 && !created && fork->n_children == 4);
+        written = study_to_pgn(study, NULL);
+        CHECK_STR(movetext(written),
+                  "1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 (3... Bc5) (3... d6) (3... Be7) *\n");
+        g_free(written);
+
+        /* Whichever reply the line is in, the fork offers the same replies to swap to. */
+        CHECK(node_reply_at_fork(nf6) == nf6 && node_reply_at_fork(bc5) == bc5);
+        CHECK(node_reply_at_fork(be7) == be7);
+        study_free(study);
+    } else {
+        printf("  %s\n", error);
+        g_free(error);
+    }
+    g_free(second);
+}
+
 static void test_pgn_details(void)
 {
     const char *annotated =
@@ -328,6 +422,11 @@ static void test_pgn_details(void)
         CHECK(node_fork_behind(f4->children[0]->children[0]) == f4);
         CHECK(node_fork_behind(f4) == e5);
         CHECK(node_fork_behind(e5) == NULL);
+        /* Inside a nested alternative the nearer fork is the one that counts. */
+        CHECK(node_reply_at_fork(f4->children[0]->children[0]) == f4->children[0]);
+        CHECK(node_reply_at_fork(f4->children[1]) == f4->children[1]);
+        CHECK(node_reply_at_fork(f4) == f4);
+        CHECK(node_reply_at_fork(e5) == NULL);
         written = study_to_pgn(study, NULL);
         CHECK_STR(written, expected);
         g_free(written);
@@ -402,6 +501,7 @@ int main(void)
     test_move_generation();
     test_notation();
     test_opening_fixture();
+    test_entry_order();
     test_pgn_details();
     test_pgn_errors();
 

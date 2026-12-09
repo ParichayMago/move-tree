@@ -65,6 +65,12 @@ void node_delete(Node *node);
 /* The nearest earlier position from which more than one move was tried, or NULL. */
 Node *node_fork_behind(const Node *node);
 
+/*
+ * Of the moves tried from the nearest fork behind a node, the one the node's line
+ * goes through: the node itself when it is one of them. NULL without such a fork.
+ */
+Node *node_reply_at_fork(const Node *node);
+
 int node_child_index(const Node *node);
 int node_count_after(const Node *node);
 

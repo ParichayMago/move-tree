@@ -31,6 +31,8 @@ test: build/test-core
 test-gui: build/chess-study
 	tests/first_run_test.sh
 	tests/gui_test.sh
+	tests/swap_test.sh
+	tests/entry_order_test.sh
 
 check: test test-gui
 
